@@ -2,17 +2,17 @@ package com.example.practica2.dto;
 
 public class RespuestaDTO {
 
-	private String token;
+	private String respuesta;
 
-    public RespuestaDTO(String token) {
-        this.token = token;
+    public RespuestaDTO(String respuesta) {
+        this.respuesta = respuesta;
     }
 
-    public String getToken() {
-        return token;
+    public String getRespuesta() {
+        return respuesta;
     }
 
-    public void setToken(String token) {
-        this.token = token;
+    public void setRespuesta(String respuesta) {
+        this.respuesta = respuesta;
     }
 }

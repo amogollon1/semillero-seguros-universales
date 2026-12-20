@@ -3,8 +3,8 @@ spring:
    name: practica2
  datasource:
    url: jdbc:oracle:thin:@localhost:1521/XE
-   username: TU-USUARIO-EN-ORACLE
-   password: TU-PASSWORD-EN-ORACLE
+   username: PracticaDos
+   password: mogo1234
    driver-class-name: oracle.jdbc.OracleDriver
 
  jpa:
