@@ -37,24 +37,24 @@ public class ClienteService {
 	
 	private final ClienteRepository cr;
 	private final TelefonoRepository tr;
+	private final ValidarArchivos va;
 	int estadoHttp;
-	List<ErrorDTO> errores = new ArrayList<>();
 
-	public ClienteService(ClienteRepository cr, TelefonoRepository tr) {
+	public ClienteService(ClienteRepository cr, TelefonoRepository tr, ValidarArchivos va) {
 		this.cr = cr;
 		this.tr = tr;
+		this.va = va;
 	}
 
 	public ResultadoDeCargaDTO cargarExcel(MultipartFile archivo) {
 
 		ResultadoDeCargaDTO resultado = new ResultadoDeCargaDTO();
 		ResponseDTO respuesta = new ResponseDTO();
+		List<ErrorDTO> errores = new ArrayList<>();
 		
 		try {
 			
-			if(!validarTipoArchivo(archivo)) {
-				LOG.warn("El tipo de archivo no es un .xlsx");
-				
+			if(!va.validarTipoArchivo(archivo)) {
 				return guardarResultadoConError(resultado, respuesta, 417, "El archivo enviado no es un Excel.");
 			}
 			
@@ -79,7 +79,7 @@ public class ClienteService {
 			
 			while (filas.hasNext()) {
 				Row fila = filas.next();
-				guardarCliente(fila);
+				guardarCliente(fila, errores);
 			}
 			
 			libro.close();
@@ -122,9 +122,8 @@ public class ClienteService {
 		return TimeUnit.MILLISECONDS.toDays(edadMilis) / 365;
 	}
 	
-	private void guardarCliente(Row fila) {
+	private void guardarCliente(Row fila, List<ErrorDTO> errores) {
 		try {
-			boolean clienteValido = true;
 			List<String> mensajesError = new ArrayList<>();
 			Cliente cliente = new Cliente();
 			
@@ -133,7 +132,6 @@ public class ClienteService {
 				cliente.setNit(nit);
 			}
 			else {
-				clienteValido = false;
 				mensajesError.add("El NIT no es válido.");
 			}
 			
@@ -142,7 +140,6 @@ public class ClienteService {
 				cliente.setDpi(dpi);
 			}
 			else {
-				clienteValido = false;
 				mensajesError.add("El DPI no es válido.");
 			}
 			
@@ -151,7 +148,6 @@ public class ClienteService {
 				cliente.setPrimerNombre(primerNombre);
 			}
 			else {
-				clienteValido = false;
 				mensajesError.add("El primer nombre es obligatorio.");
 			}
 			
@@ -162,7 +158,6 @@ public class ClienteService {
 				cliente.setPrimerApellido(primerApellido);
 			}
 			else {
-				clienteValido = false;
 				mensajesError.add("El primer apellido es obligatorio.");
 			}
 			
@@ -178,18 +173,18 @@ public class ClienteService {
 				cliente.setEdad(edad);
 			}
 			else {
-				clienteValido = false;
 				mensajesError.add("La fecha de nacimiento es obligatoria.");
 			}
 			
-			if(clienteValido) {
-				cr.save(cliente);
-				
+			
+			if(!mensajesError.isEmpty()) {
+				guardarError(fila.getRowNum() + 1, mensajesError, errores);
+			}
+			else {
+				cr.save(cliente);	
 				String telefonos = contenido(fila.getCell(7));
 				guardarTelefonos(cliente, telefonos);
 			}
-			
-			guardarError(fila.getRowNum() + 1, mensajesError);
 			
 		} catch (Exception e) {
 			LOG.warn(e);
@@ -207,16 +202,7 @@ public class ClienteService {
 		return true;
 	}
 	
-	private boolean validarTipoArchivo(MultipartFile archivo) {
-		String nombreArchivo = archivo.getOriginalFilename();
-		String finalNombreArchivo = nombreArchivo.substring(nombreArchivo.length() - 5);
-		
-		LOG.info(finalNombreArchivo);
-		return ".xlsx".equals(finalNombreArchivo);
-	}
-	
 	private void guardarTelefonos(Cliente c, String telefonos) {
-		
 		if (telefonos == null || telefonos.isBlank()) {
 	        return;
 	    }
@@ -234,6 +220,22 @@ public class ClienteService {
 		
 		LOG.info(numero);
 		tr.save(t);
+	}
+	
+	private void guardarError(int numFila, List<String> mensajes, List<ErrorDTO> errores) {
+		ErrorDTO error = new ErrorDTO();
+		error.setFila(numFila);
+		error.setMensajes(mensajes);
+		
+		errores.add(error);
+	}
+	
+	private ResultadoDeCargaDTO guardarResultadoConError(ResultadoDeCargaDTO resultado, ResponseDTO respuesta, int estadoHttp, String mensaje) {
+		resultado.setEstadoHttp(estadoHttp);
+		respuesta.setMensaje(mensaje);
+		resultado.setRespuesta(respuesta);
+		
+		return resultado;
 	}
 	
 	public boolean validarNit(String nit) {
@@ -307,21 +309,5 @@ public class ClienteService {
 	    }
 
 	    return esperado == verificador;
-	}
-	
-	private void guardarError(int numFila, List<String> mensajes) {
-		ErrorDTO error = new ErrorDTO();
-		error.setFila(numFila);
-		error.setMensajes(mensajes);
-		
-		errores.add(error);
-	}
-	
-	private ResultadoDeCargaDTO guardarResultadoConError(ResultadoDeCargaDTO resultado, ResponseDTO respuesta, int estadoHttp, String mensaje) {
-		resultado.setEstadoHttp(estadoHttp);
-		respuesta.setMensaje(mensaje);
-		resultado.setRespuesta(respuesta);
-		
-		return resultado;
 	}
 }
