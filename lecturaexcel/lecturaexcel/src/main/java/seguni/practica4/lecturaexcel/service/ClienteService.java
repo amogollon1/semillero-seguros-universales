@@ -12,6 +12,7 @@ import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.ss.usermodel.DateUtil;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.xssf.usermodel.XSSFSheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
@@ -51,11 +52,15 @@ public class ClienteService {
 		ResultadoDeCargaDTO resultado = new ResultadoDeCargaDTO();
 		ResponseDTO respuesta = new ResponseDTO();
 		List<ErrorDTO> errores = new ArrayList<>();
+		List<String> nits = new ArrayList<>();
+		List<String> dpis = new ArrayList<>();
+		int totalRegistros = 0;
+		int registrosRechazados = 0;
 		
 		try {
 			
 			if(!va.validarTipoArchivo(archivo)) {
-				return guardarResultadoConError(resultado, respuesta, 417, "El archivo enviado no es un Excel.");
+				return guardarResultadoConError(resultado, respuesta, 415, "El archivo enviado no es un Excel.");
 			}
 			
 			InputStream input = archivo.getInputStream();
@@ -66,7 +71,7 @@ public class ClienteService {
 
 			Row primeraFila = hoja.getRow(0);
 			
-			if(!validarEncabezado(primeraFila)) {
+			if(primeraFila == null || !validarEncabezado(primeraFila)) {
 				libro.close();
 				input.close();
 				
@@ -79,21 +84,21 @@ public class ClienteService {
 			
 			while (filas.hasNext()) {
 				Row fila = filas.next();
-				guardarCliente(fila, errores);
+				totalRegistros++;
+				
+				if(!guardarCliente(fila, errores, nits, dpis)) {
+					registrosRechazados++;
+				}
 			}
 			
 			libro.close();
 			input.close();
 			
 			resultado.setEstadoHttp(200);
-			
-			int totalFilasSinEncabezado = hoja.getLastRowNum();
-			int totalErrores = errores.size();
-			
 			respuesta.setMensaje("Carga masiva finalizada.");
-			respuesta.setTotalRegistros(totalFilasSinEncabezado);
-			respuesta.setRegistrosGuardados(totalFilasSinEncabezado - totalErrores);
-			respuesta.setRegistrosRechazados(totalErrores);
+			respuesta.setTotalRegistros(totalRegistros);
+			respuesta.setRegistrosGuardados(totalRegistros - registrosRechazados);
+			respuesta.setRegistrosRechazados(registrosRechazados);
 			respuesta.setErrores(errores);
 			
 			resultado.setRespuesta(respuesta);
@@ -122,80 +127,83 @@ public class ClienteService {
 		return TimeUnit.MILLISECONDS.toDays(edadMilis) / 365;
 	}
 	
-	private void guardarCliente(Row fila, List<ErrorDTO> errores) {
+	private boolean guardarCliente(Row fila, List<ErrorDTO> errores, List<String> nits, List<String> dpis) {
+		List<String> mensajesError = new ArrayList<>();
+		boolean clienteOk = false;
 		try {
-			List<String> mensajesError = new ArrayList<>();
+
 			Cliente cliente = new Cliente();
 			
 			String nit = contenido(fila.getCell(0));
-			if(validarNit(nit)) {
+			if(validarNit(nit, nits)) {
 				cliente.setNit(nit);
 			}
 			else {
-				mensajesError.add("El NIT no es válido.");
+				mensajesError.add("El NIT es inválido o ya se guardó anteriormente.");
 			}
 			
 			String dpi = contenido(fila.getCell(1));
-			if(validarDpi(dpi)) {
+			if(validarDpi(dpi, dpis)) {
 				cliente.setDpi(dpi);
 			}
 			else {
-				mensajesError.add("El DPI no es válido.");
+				mensajesError.add("El DPI es inválido o ya se guardó anteriormente.");
 			}
 			
 			String primerNombre = contenido(fila.getCell(2));
-			if(primerNombre != null) {
+			if(validarObligatorio(primerNombre)) {
 				cliente.setPrimerNombre(primerNombre);
 			}
 			else {
 				mensajesError.add("El primer nombre es obligatorio.");
 			}
 			
-			cliente.setSegundoNombre(contenido(fila.getCell(3)));
+			String segundoNombre = contenido(fila.getCell(3));
+			cliente.setSegundoNombre(validarNoObligatorio(segundoNombre));
 			
 			String primerApellido = contenido(fila.getCell(4));
-			if(primerApellido != null) {
+			if(validarObligatorio(primerApellido)) {
 				cliente.setPrimerApellido(primerApellido);
 			}
 			else {
 				mensajesError.add("El primer apellido es obligatorio.");
 			}
 			
-			cliente.setSegundoApellido(contenido(fila.getCell(5)));
-
+			String segundoApellido = contenido(fila.getCell(5));
+			cliente.setSegundoApellido(validarNoObligatorio(segundoApellido));
+			
 			Cell celdaFecha = fila.getCell(6);
-			if (celdaFecha != null && celdaFecha.getCellType() == CellType.NUMERIC) {
-				
-				Date fechaNacimiento = celdaFecha.getDateCellValue();
-				cliente.setFechaNacimiento(fechaNacimiento);
-				
-				Long edad = calcularEdad(fechaNacimiento);
-				cliente.setEdad(edad);
-			}
-			else {
-				mensajesError.add("La fecha de nacimiento es obligatoria.");
+			if (!validarFecha(celdaFecha, cliente)) {
+				mensajesError.add("La fecha de nacimiento no fue enviada o no cumple el formato.");
 			}
 			
+			clienteOk = mensajesError.isEmpty();
+			String telefonos = contenido(fila.getCell(7));
+			telefonosMalos(telefonos, mensajesError);
 			
-			if(!mensajesError.isEmpty()) {
-				guardarError(fila.getRowNum() + 1, mensajesError, errores);
-			}
-			else {
-				cr.save(cliente);	
-				String telefonos = contenido(fila.getCell(7));
+			if(clienteOk) {
+				cr.save(cliente);
 				guardarTelefonos(cliente, telefonos);
 			}
 			
+			
+			
 		} catch (Exception e) {
 			LOG.warn(e);
+			mensajesError.add("Se detectó un error inesperado.");
 		}
+		if(!mensajesError.isEmpty()) {
+			guardarError(fila.getRowNum() + 1, mensajesError, errores);
+		}
+		
+		return clienteOk;
 	}
 	
 	private boolean validarEncabezado(Row primeraFila) {
 		for(int i = 0; i < ENCABEZADOS.size(); i++) {
 			
 			if(!ENCABEZADOS.get(i).equals(primeraFila.getCell(i).getStringCellValue())) {	
-				LOG.warn("El archivo no cuenta con un encabezado valido");
+				LOG.warn("El archivo no cuenta con un encabezado válido");
 				return false;
 			}
 		}
@@ -238,10 +246,61 @@ public class ClienteService {
 		return resultado;
 	}
 	
-	public boolean validarNit(String nit) {
+	private boolean validarObligatorio(String contenido) {
+		return contenido != null && !contenido.isBlank();
+	}
+	
+	private String validarNoObligatorio(String contenido) {
+		if(contenido != null && contenido.isBlank()) {
+			return null;
+		}
+		return contenido;
+	}
+	
+	private boolean validarFecha(Cell celdaFecha, Cliente cliente) {
+		if (celdaFecha != null && celdaFecha.getCellType() == CellType.NUMERIC && DateUtil.isCellDateFormatted(celdaFecha)) {
+			
+			try {
+				Date fechaNacimiento = celdaFecha.getDateCellValue();
+				Date ahora = new Date();
+				
+				if(!fechaNacimiento.after(ahora)) {
+					cliente.setFechaNacimiento(fechaNacimiento);
+					
+					Long edad = calcularEdad(fechaNacimiento);
+					cliente.setEdad(edad);
+					
+					return true;
+				}
+			}
+			catch (Exception e) {
+				LOG.warn(e);
+			}
+		}
+		return false;
+	}
+	
+	private void telefonosMalos(String telefonos, List<String> mensajesError) {
+		if(telefonos == null || telefonos.isBlank()) {
+			mensajesError.add("No se encontró algún número de teléfono.");
+		}
+		else {
+			Arrays.stream(telefonos.split("\\|"))
+            .map(String::trim)
+            .filter(num -> !num.matches("\\d{8}"))
+            .forEach(num -> mensajesError.add("No se guardó el número '" + num + "' porque no cumple el formato."));
+		}
+	}
+	
+	private boolean validarNit(String nit, List<String> nits) {
 	    if (nit == null) {
 	        return false;
 	    }
+
+	    if(nits.contains(nit)) {
+	    	return false;
+	    }
+	    nits.add(nit);
 
 	    String limpio = nit.replaceAll("[\\s-]", "").toUpperCase();
 	    if ("CF".equals(limpio)) {
@@ -266,14 +325,19 @@ public class ClienteService {
 	    int calculado = (11 - mod) % 11;
 	    char esperado = (calculado == 10) ? 'K' : Character.forDigit(calculado, 10);
 
-	    return verificador == esperado;
+	    return verificador == esperado && cr.findByNit(nit).isEmpty();
 	}
 
-	public boolean validarDpi(String dpi) {
+	private boolean validarDpi(String dpi, List<String> dpis) {
 	    if (dpi == null) {
 	        return false;
 	    }
 
+	    if(dpis.contains(dpi)) {
+	    	return false;
+	    }
+	    dpis.add(dpi);
+	    
 	    String limpio = dpi.replaceAll("[\\s-]", "");
 	    if (!limpio.matches("\\d{13}")) {
 	        return false;
@@ -308,6 +372,6 @@ public class ClienteService {
 	        return false;
 	    }
 
-	    return esperado == verificador;
+	    return esperado == verificador && cr.findByDpi(dpi).isEmpty();
 	}
 }
